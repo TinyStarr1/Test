@@ -7558,12 +7558,130 @@
         // Combinăm toate întrebările într-un index comun doar pentru căutarea rapidă la recapitulare dacă e nevoie
         const ALL_QUESTIONS_POOL = [...QUESTIONS_DB, ...MATH_QUESTIONS_DB];
 
-        /**
+/**
          * =========================================================================================
-         * STAREA APLICAȚIEI & ISTORIC LOCALSTORAGE
+         * UTILITARE, TEMĂ & ISTORIC LOCALSTORAGE
          * =========================================================================================
          */
-// ... existing code ... -->
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return "";
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+        }
+
+        function normalizeText(str) {
+            return String(str || "")
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .trim();
+        }
+
+        function shuffleArray(array) {
+            const copy = [...array];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        function updateThemeIcons() {
+            const isDark = document.documentElement.classList.contains("dark");
+            const sun = document.getElementById("theme-icon-sun");
+            const moon = document.getElementById("theme-icon-moon");
+            if (sun) sun.classList.toggle("hidden", !isDark);
+            if (moon) moon.classList.toggle("hidden", isDark);
+        }
+
+        function initTheme() {
+            const saved = localStorage.getItem("da_quiz_theme");
+            const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            if (saved === "dark" || (!saved && prefersDark)) {
+                document.documentElement.classList.add("dark");
+            } else {
+                document.documentElement.classList.remove("dark");
+            }
+            updateThemeIcons();
+
+            const toggleBtn = document.getElementById("theme-toggle");
+            if (toggleBtn) {
+                toggleBtn.addEventListener("click", () => {
+                    document.documentElement.classList.toggle("dark");
+                    const isDark = document.documentElement.classList.contains("dark");
+                    localStorage.setItem("da_quiz_theme", isDark ? "dark" : "light");
+                    updateThemeIcons();
+                });
+            }
+        }
+
+        function loadHistoryStats() {
+            try {
+                const raw = localStorage.getItem("da_quiz_history");
+                return raw ? JSON.parse(raw) : { sessions: 0, bestPercent: 0 };
+            } catch (e) {
+                return { sessions: 0, bestPercent: 0 };
+            }
+        }
+
+        function saveHistoryStats(percent) {
+            const stats = loadHistoryStats();
+            stats.sessions += 1;
+            if (percent > stats.bestPercent) {
+                stats.bestPercent = percent;
+            }
+            localStorage.setItem("da_quiz_history", JSON.stringify(stats));
+            renderHistoryStats();
+        }
+
+        function renderHistoryStats() {
+            const stats = loadHistoryStats();
+            const bar = document.getElementById("saved-stats-bar");
+            const sessionsEl = document.getElementById("hist-sessions");
+            const bestEl = document.getElementById("hist-best");
+            if (!bar || !sessionsEl || !bestEl) return;
+
+            if (stats.sessions > 0) {
+                sessionsEl.textContent = stats.sessions;
+                bestEl.textContent = `${stats.bestPercent}%`;
+                bar.classList.remove("hidden");
+            } else {
+                bar.classList.add("hidden");
+            }
+        }
+
+        function resetHistoryStats() {
+            localStorage.removeItem("da_quiz_history");
+            renderHistoryStats();
+        }
+
+        /**
+         * =========================================================================================
+         * STAREA ȘI MOTORUL TESTULUI GRILĂ
+         * =========================================================================================
+         */
+        let quizQueue = [];
+        let currentIndex = 0;
+        let selectedIndices = new Set();
+        let correctCount = 0;
+        let wrongCount = 0;
+        let skippedCount = 0;
+        let wrongQuestionsList = [];
+        let isQuestionVerified = false;
+        let activeQuizLabel = "";
+
+        function showScreen(screenId) {
+            ["screen-menu", "screen-quiz", "screen-results"].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle("hidden", id !== screenId);
+            });
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
         function startQuiz(mode = "all", customQuestionsList = null) {
             let selectedQuestions = [];
             let label = "";
@@ -7595,7 +7713,327 @@
                 selectedQuestions = shuffleArray(QUESTIONS_DB);
                 label = `Dreptul Afacerilor (${selectedQuestions.length})`;
             }
-// ... existing code ... -->
+
+            quizQueue = selectedQuestions.map(q => ({
+                ...q,
+                options: shuffleArray(q.options),
+                revisited: false
+            }));
+            currentIndex = 0;
+            selectedIndices = new Set();
+            correctCount = 0;
+            wrongCount = 0;
+            skippedCount = 0;
+            wrongQuestionsList = [];
+            isQuestionVerified = false;
+            activeQuizLabel = label;
+
+            document.getElementById("quiz-mode-badge").textContent = label;
+            updateScoreboard();
+            showScreen("screen-quiz");
+            renderQuestion();
+        }
+
+        function updateScoreboard() {
+            const total = quizQueue.length;
+            const displayNum = Math.min(currentIndex + 1, total);
+            document.getElementById("stat-current-num").textContent = displayNum;
+            document.getElementById("stat-total-num").textContent = total;
+            document.getElementById("stat-correct").textContent = correctCount;
+            document.getElementById("stat-wrong").textContent = wrongCount;
+
+            const skippedBadge = document.getElementById("stat-skipped-badge");
+            const skippedEl = document.getElementById("stat-skipped");
+            if (skippedCount > 0) {
+                skippedEl.textContent = skippedCount;
+                skippedBadge.classList.remove("hidden");
+            } else {
+                skippedBadge.classList.add("hidden");
+            }
+
+            const progress = total > 0 ? Math.round((currentIndex / total) * 100) : 0;
+            document.getElementById("progress-bar").style.width = `${progress}%`;
+        }
+
+        function renderQuestion() {
+            const q = quizQueue[currentIndex];
+            if (!q) return;
+
+            selectedIndices = new Set();
+            isQuestionVerified = false;
+            updateScoreboard();
+
+            document.getElementById("question-category").textContent = q.category || "Dreptul Afacerilor";
+            document.getElementById("question-revisit-tag").classList.toggle("hidden", !q.revisited);
+            document.getElementById("question-text").textContent = q.question;
+
+            document.getElementById("selection-warning").classList.add("hidden");
+            document.getElementById("feedback-box").classList.add("hidden");
+            document.getElementById("btn-verify").classList.remove("hidden");
+            document.getElementById("btn-skip").classList.remove("hidden");
+            document.getElementById("btn-next").classList.add("hidden");
+
+            const container = document.getElementById("options-container");
+            const letters = ["A", "B", "C", "D", "E", "F"];
+            container.innerHTML = q.options.map((opt, idx) => `
+                <button type="button" id="opt-btn-${idx}" onclick="toggleOption(${idx})"
+                    class="option-card w-full text-left p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-navy-800/70 hover:border-brand-400 dark:hover:border-brand-500 flex items-start gap-3.5">
+                    <span id="opt-badge-${idx}" class="w-7 h-7 rounded-lg bg-white dark:bg-navy-900 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                        ${letters[idx] || idx + 1}
+                    </span>
+                    <span class="text-sm sm:text-base text-slate-800 dark:text-slate-100 leading-snug flex-1">${escapeHtml(opt.text)}</span>
+                </button>
+            `).join("");
+        }
+
+        function toggleOption(idx) {
+            if (isQuestionVerified) return;
+
+            document.getElementById("selection-warning").classList.add("hidden");
+            const btn = document.getElementById(`opt-btn-${idx}`);
+            const badge = document.getElementById(`opt-badge-${idx}`);
+
+            if (selectedIndices.has(idx)) {
+                selectedIndices.delete(idx);
+                btn.classList.remove("border-brand-500", "bg-brand-50", "dark:bg-brand-950/50", "dark:border-brand-400");
+                btn.classList.add("border-slate-200", "dark:border-slate-700", "bg-slate-50/70", "dark:bg-navy-800/70");
+                badge.classList.remove("bg-brand-600", "text-white", "border-brand-600");
+                badge.classList.add("bg-white", "dark:bg-navy-900", "text-slate-700", "dark:text-slate-300");
+            } else {
+                selectedIndices.add(idx);
+                btn.classList.remove("border-slate-200", "dark:border-slate-700", "bg-slate-50/70", "dark:bg-navy-800/70");
+                btn.classList.add("border-brand-500", "bg-brand-50", "dark:bg-brand-950/50", "dark:border-brand-400");
+                badge.classList.remove("bg-white", "dark:bg-navy-900", "text-slate-700", "dark:text-slate-300");
+                badge.classList.add("bg-brand-600", "text-white", "border-brand-600");
+            }
+        }
+
+        function verifyAnswer() {
+            if (isQuestionVerified) return;
+            if (selectedIndices.size === 0) {
+                document.getElementById("selection-warning").classList.remove("hidden");
+                return;
+            }
+
+            isQuestionVerified = true;
+            const q = quizQueue[currentIndex];
+            let allMatch = true;
+
+            q.options.forEach((opt, idx) => {
+                const isSelected = selectedIndices.has(idx);
+                if (opt.correct !== isSelected) {
+                    allMatch = false;
+                }
+
+                const btn = document.getElementById(`opt-btn-${idx}`);
+                const badge = document.getElementById(`opt-badge-${idx}`);
+                btn.disabled = true;
+                btn.classList.remove("border-brand-500", "bg-brand-50", "dark:bg-brand-950/50", "border-slate-200", "dark:border-slate-700");
+
+                if (opt.correct && isSelected) {
+                    btn.classList.add("border-emerald-500", "bg-emerald-50", "dark:bg-emerald-950/50");
+                    badge.className = "w-7 h-7 rounded-lg bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0 mt-0.5";
+                    badge.textContent = "✓";
+                } else if (opt.correct && !isSelected) {
+                    btn.classList.add("border-amber-500", "bg-amber-50/80", "dark:bg-amber-950/40");
+                    badge.className = "w-7 h-7 rounded-lg bg-amber-500 text-white font-bold text-xs flex items-center justify-center shrink-0 mt-0.5";
+                    badge.textContent = "!";
+                } else if (!opt.correct && isSelected) {
+                    btn.classList.add("border-rose-500", "bg-rose-50", "dark:bg-rose-950/50");
+                    badge.className = "w-7 h-7 rounded-lg bg-rose-600 text-white font-bold text-xs flex items-center justify-center shrink-0 mt-0.5";
+                    badge.textContent = "✕";
+                } else {
+                    btn.classList.add("border-slate-200", "dark:border-slate-800", "opacity-60");
+                }
+            });
+
+            const feedbackBox = document.getElementById("feedback-box");
+            const feedbackIcon = document.getElementById("feedback-icon");
+            const feedbackTitle = document.getElementById("feedback-title");
+            const feedbackSubtitle = document.getElementById("feedback-subtitle");
+            document.getElementById("feedback-explanation").textContent = q.explanation || "Verifică variantele marcate cu verde.";
+
+            feedbackBox.classList.remove("hidden", "bg-emerald-50", "border-emerald-300", "text-emerald-900", "dark:bg-emerald-950/50", "dark:border-emerald-800", "dark:text-emerald-200", "bg-rose-50", "border-rose-300", "text-rose-900", "dark:bg-rose-950/50", "dark:border-rose-800", "dark:text-rose-200");
+
+            if (allMatch) {
+                correctCount++;
+                feedbackBox.classList.add("bg-emerald-50", "border-emerald-300", "text-emerald-900", "dark:bg-emerald-950/50", "dark:border-emerald-800", "dark:text-emerald-200");
+                feedbackIcon.className = "w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 font-bold";
+                feedbackIcon.textContent = "✓";
+                feedbackTitle.textContent = "Răspuns corect!";
+                feedbackSubtitle.textContent = "Ai selectat exact toate variantele corecte.";
+            } else {
+                wrongCount++;
+                wrongQuestionsList.push({
+                    question: q,
+                    userSelected: q.options.filter((_, idx) => selectedIndices.has(idx)).map(o => o.text),
+                    correctAnswers: q.options.filter(o => o.correct).map(o => o.text)
+                });
+                feedbackBox.classList.add("bg-rose-50", "border-rose-300", "text-rose-900", "dark:bg-rose-950/50", "dark:border-rose-800", "dark:text-rose-200");
+                feedbackIcon.className = "w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 font-bold";
+                feedbackIcon.textContent = "✕";
+                feedbackTitle.textContent = "Răspuns incorect sau incomplet";
+                feedbackSubtitle.textContent = "Cu verde sunt marcate variantele corecte, iar cu portocaliu cele omise.";
+            }
+
+            updateScoreboard();
+            document.getElementById("btn-verify").classList.add("hidden");
+            document.getElementById("btn-skip").classList.add("hidden");
+            const nextBtn = document.getElementById("btn-next");
+            const nextLabel = document.getElementById("btn-next-label");
+            nextLabel.textContent = currentIndex + 1 >= quizQueue.length ? "Vezi rezultatele" : "Următoarea întrebare";
+            nextBtn.classList.remove("hidden");
+        }
+
+        function skipQuestion() {
+            if (isQuestionVerified) return;
+            const currentQ = quizQueue.splice(currentIndex, 1)[0];
+            currentQ.revisited = true;
+            quizQueue.push(currentQ);
+            skippedCount++;
+            renderQuestion();
+        }
+
+        function nextQuestion() {
+            currentIndex++;
+            if (currentIndex >= quizQueue.length) {
+                showResults();
+            } else {
+                renderQuestion();
+            }
+        }
+
+        function showResults() {
+            const total = quizQueue.length;
+            const percent = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+            const grade = total > 0 ? (1 + 9 * (correctCount / total)).toFixed(2) : "1.00";
+
+            document.getElementById("res-score").textContent = `${correctCount} / ${total}`;
+            document.getElementById("res-grade").textContent = grade;
+            document.getElementById("res-percent").textContent = `${percent}%`;
+            document.getElementById("res-correct").textContent = correctCount;
+            document.getElementById("res-wrong").textContent = wrongCount;
+            document.getElementById("result-message").textContent = `Sesiune: ${activeQuizLabel}`;
+
+            const retryBtn = document.getElementById("btn-retry-wrong");
+            const retryLabel = document.getElementById("btn-retry-wrong-label");
+            retryLabel.textContent = `Reia întrebările greșite (${wrongQuestionsList.length})`;
+            retryBtn.disabled = wrongQuestionsList.length === 0;
+            retryBtn.classList.toggle("opacity-50", wrongQuestionsList.length === 0);
+            retryBtn.classList.toggle("cursor-not-allowed", wrongQuestionsList.length === 0);
+
+            const reviewSection = document.getElementById("wrong-review-section");
+            const reviewList = document.getElementById("wrong-review-list");
+            reviewList.classList.add("hidden");
+
+            if (wrongQuestionsList.length > 0) {
+                reviewSection.classList.remove("hidden");
+                reviewList.innerHTML = wrongQuestionsList.map((item, i) => `
+                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-navy-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm space-y-2">
+                        <div class="font-bold text-slate-900 dark:text-white">${i + 1}. ${escapeHtml(item.question.question)}</div>
+                        <div class="text-rose-600 dark:text-rose-400"><span class="font-bold">Răspunsul tău:</span> ${item.userSelected.map(t => escapeHtml(t)).join(" | ")}</div>
+                        <div class="text-emerald-700 dark:text-emerald-300"><span class="font-bold">Răspuns corect:</span> ${item.correctAnswers.map(t => escapeHtml(t)).join(" | ")}</div>
+                        <p class="text-xs text-slate-600 dark:text-slate-400">${escapeHtml(item.question.explanation)}</p>
+                    </div>
+                `).join("");
+            } else {
+                reviewSection.classList.add("hidden");
+                reviewList.innerHTML = "";
+            }
+
+            saveHistoryStats(percent);
+            showScreen("screen-results");
+        }
+
+        function retryWrongQuestions() {
+            if (wrongQuestionsList.length === 0) return;
+            const toRetry = wrongQuestionsList.map(item => item.question);
+            startQuiz("retry", toRetry);
+        }
+
+        function toggleWrongReview() {
+            const list = document.getElementById("wrong-review-list");
+            const chevron = document.getElementById("wrong-review-chevron");
+            list.classList.toggle("hidden");
+            chevron.classList.toggle("rotate-180");
+        }
+
+        function confirmReturnToMenu() {
+            const quizScreen = document.getElementById("screen-quiz");
+            if (quizScreen && !quizScreen.classList.contains("hidden")) {
+                const modal = document.getElementById("confirm-modal");
+                modal.classList.remove("hidden");
+                modal.classList.add("flex");
+            } else {
+                goToMenu();
+            }
+        }
+
+        function closeConfirmModal() {
+            const modal = document.getElementById("confirm-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function goToMenu() {
+            closeConfirmModal();
+            showScreen("screen-menu");
+        }
+
+        /**
+         * =========================================================================================
+         * CĂUTARE RAPIDĂ PENTRU RECAPITULARE (DREPTUL AFACERILOR)
+         * =========================================================================================
+         */
+        function handleStudySearch() {
+            const input = document.getElementById("study-search-input");
+            const resultsBox = document.getElementById("study-search-results");
+            const countEl = document.getElementById("study-search-count");
+            const clearBtn = document.getElementById("study-search-clear");
+            const query = normalizeText(input.value);
+
+            clearBtn.classList.toggle("hidden", input.value.trim().length === 0);
+
+            if (query.length < 3) {
+                resultsBox.classList.add("hidden");
+                resultsBox.innerHTML = "";
+                countEl.textContent = "Introdu minim 3 caractere";
+                return;
+            }
+
+            const matches = QUESTIONS_DB.filter(q => {
+                const inQ = normalizeText(q.question).includes(query);
+                const inCat = normalizeText(q.category).includes(query);
+                const inOpts = q.options.some(o => normalizeText(o.text).includes(query));
+                const inExp = normalizeText(q.explanation).includes(query);
+                return inQ || inCat || inOpts || inExp;
+            });
+
+            countEl.textContent = `${matches.length} rezultate găsite`;
+
+            if (matches.length === 0) {
+                resultsBox.innerHTML = `<div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-800 text-xs text-slate-500 dark:text-slate-400 text-center">Nicio grilă găsită pentru „${escapeHtml(input.value)}”.</div>`;
+                resultsBox.classList.remove("hidden");
+                return;
+            }
+
+            resultsBox.innerHTML = matches.slice(0, 40).map(q => {
+                const correctOpts = q.options.filter(o => o.correct).map(o => o.text);
+                return `
+                    <div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-800/80 border border-slate-200/80 dark:border-slate-700 text-xs sm:text-sm space-y-1.5">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-brand-700 dark:text-brand-400">${escapeHtml(q.category)}</span>
+                        <p class="font-bold text-slate-900 dark:text-white">${escapeHtml(q.question)}</p>
+                        <div class="text-emerald-700 dark:text-emerald-300 font-medium">
+                            <span class="font-bold">Corect:</span> ${correctOpts.map(t => escapeHtml(t)).join(" | ")}
+                        </div>
+                        <p class="text-xs text-slate-600 dark:text-slate-400">${escapeHtml(q.explanation)}</p>
+                    </div>
+                `;
+            }).join("");
+
+            resultsBox.classList.remove("hidden");
+        }
+
         function clearStudySearch() {
             const input = document.getElementById("study-search-input");
             input.value = "";
