@@ -353,7 +353,7 @@
                 </div>
 
                 <!-- 5 Celule Energetice (câte una per generator) -->
-                <div class="grid grid-cols-5 gap-2 px-1">
+                <div id="genDotsGrid" class="grid grid-cols-5 gap-2 px-1">
                     <div class="gen-cell h-3.5 rounded-[2px] bg-slate-900 border border-slate-700" id="genDot0"></div>
                     <div class="gen-cell h-3.5 rounded-[2px] bg-slate-900 border border-slate-700" id="genDot1"></div>
                     <div class="gen-cell h-3.5 rounded-[2px] bg-slate-900 border border-slate-700" id="genDot2"></div>
@@ -1901,15 +1901,25 @@ function renderStartSpritePreviews() {
     if (!tCanvas || !mCanvas) return;
     const frame = Math.floor(performance.now() / 220) % 4;
     const tc = tCanvas.getContext('2d');
-    tc.clearRect(0, 0, 52, 60);
-    tc.save(); tc.translate(26, 36); tc.scale(0.62, 0.62);
-    drawTitiSprite(tc, 0, 0, 'front', frame, false, null);
-    tc.restore();
+    if (tc) {
+        tc.imageSmoothingEnabled = false;
+        tc.clearRect(0, 0, 52, 60);
+        tc.save();
+        tc.translate(26, 36);
+        tc.scale(0.62, 0.62);
+        drawTitiSprite(tc, 0, 0, 'front', frame, false, null);
+        tc.restore();
+    }
     const mc = mCanvas.getContext('2d');
-    mc.clearRect(0, 0, 52, 60);
-    mc.save(); mc.translate(26, 36); mc.scale(0.55, 0.55);
-    drawMrXSprite(mc, 0, 0, 'front', frame, false, 0);
-    mc.restore();
+    if (mc) {
+        mc.imageSmoothingEnabled = false;
+        mc.clearRect(0, 0, 52, 60);
+        mc.save();
+        mc.translate(26, 36);
+        mc.scale(0.55, 0.55);
+        drawMrXSprite(mc, 0, 0, 'front', frame, false, 0);
+        mc.restore();
+    }
 }
 
 // --- 5. INPUT ---
@@ -1934,7 +1944,6 @@ window.addEventListener('keydown', (e) => {
 
     if (!e.repeat && gameState === 'PLAYING') {
         if (e.code === 'Space') {
-            // Prioritate maximă: dacă e activ Skill Check-ul (rotița DbD), SPACE încearcă să-l lovească!
             if (skillCheck.active) {
                 resolveSkillCheck();
             } else {
@@ -1967,8 +1976,8 @@ let gameAct = 'HOME'; // 'HOME' | 'CUTSCENE' | 'FOREST'
 let gameTime = 0;
 let lastTimestamp = 0;
 
-let tutorialPhase = 'MAKE_NOISE';
-let shedDoorState = 'LOCKED_TUTORIAL';
+let tutorialPhase = 'DONE';
+let shedDoorState = 'OPEN';
 let shedLockTimer = 0;
 
 let showdownActive = false;
@@ -1982,7 +1991,7 @@ let player = {};
 let mrX = {};
 let mrsY = {};
 let bushes = [];
-let enemyAttacks = []; // Telegramele pentru cureaua lui Mr. X și biciul lui Mrs. Y
+let enemyAttacks = [];
 let generators = [];
 let activeRepairGen = null;
 let lootCrates = [];
@@ -2026,6 +2035,13 @@ function updateDebugUI() {
     }
 }
 
+function getTargetGeneratorCount() {
+    const totalPlayers = 1 + (typeof mp !== 'undefined' && mp.isHost ? mp.clients.size : 0);
+    if (totalPlayers >= 3) return 10;
+    if (totalPlayers === 2) return 7;
+    return 5;
+}
+
 function debugCompleteRandomGen() {
     const incomplete = generators.filter(g => !g.completed);
     if (incomplete.length === 0) {
@@ -2040,19 +2056,23 @@ function debugCompleteRandomGen() {
         cancelSkillCheck(false);
     }
     const done = getCompletedGensCount();
+    const total = generators.length;
     sound.playStageComplete();
     escalateMrXOnGenComplete();
     if (done === 3 && gameAct === 'HOME' && !player.unlockedAbilities.includes('shapeshift')) {
         player.unlockedAbilities.push('shapeshift');
-        showToast(`🛠️ DEBUG: ${gen.name} completat! (3/5 — Shapeshift deblocat!)`);
-    } else if (gameAct === 'HOME' && done === 5) {
+        showToast(`🛠️ DEBUG: ${gen.name} completat! (3/${total} — Shapeshift deblocat!)`);
+    } else if (gameAct === 'HOME' && done === total) {
+        if (!player.unlockedAbilities.includes('summon')) {
+            player.unlockedAbilities.push('summon');
+        }
         carUnlocked = true;
         sound.playShowdownStart();
-        showToast('🛠️ DEBUG: 5/5! BMW E46 deblocat la Poarta Est!');
-    } else if (gameAct === 'FOREST' && done === 3) {
+        showToast(`🛠️ DEBUG: ${done}/${total}! Micul Titi & BMW E46 deblocate!`);
+    } else if (gameAct === 'FOREST' && done === total) {
         triggerVictory();
     } else {
-        showToast(`🛠️ DEBUG: ${gen.name} completat! (${done}/${generators.length})`);
+        showToast(`🛠️ DEBUG: ${gen.name} completat! (${done}/${total})`);
     }
 }
 
@@ -2102,8 +2122,8 @@ function initGameWorld() {
     lightningTimer = 14 + Math.random() * 14;
     camera.shake = 0;
 
-    tutorialPhase = 'MAKE_NOISE';
-    shedDoorState = 'LOCKED_TUTORIAL';
+    tutorialPhase = 'DONE';
+    shedDoorState = 'OPEN';
     shedLockTimer = 0;
     showdownActive = false;
     showdownTimer = 60.0;
@@ -2136,8 +2156,8 @@ function initGameWorld() {
         alertTimer: 0,
         alarmCooldown: 0
     }));
-
-    generators = GENERATOR_DEFS.map(def => ({
+    const targetGenCount = getTargetGeneratorCount();
+    generators = GENERATOR_DEFS.slice(0, targetGenCount).map(def => ({
         id: def.id,
         name: def.name,
         x: def.x,
@@ -2203,8 +2223,8 @@ function initGameWorld() {
     };
 
     mrX = {
-        x: TUTORIAL_SHED.x + TUTORIAL_SHED.w + 180,
-        y: TUTORIAL_SHED.y + 190,
+        x: 3850,
+        y: 3850,
         hitHalfW: 13,
         hitHalfH: 10,
         basePatrolSpeed: 125,
@@ -3033,19 +3053,23 @@ function updatePromptsAndGenerators(dt) {
                 nearGen.completed = true;
                 cancelSkillCheck(false);
                 const done = getCompletedGensCount();
+                const totalGens = generators.length;
                 sound.playStageComplete();
                 escalateMrXOnGenComplete();
-                if (done === 3 && gameAct === 'HOME' && !player.unlockedAbilities.includes('shapeshift')) {
+                if (gameAct === 'HOME' && done === Math.min(3, totalGens - 1) && !player.unlockedAbilities.includes('shapeshift')) {
                     player.unlockedAbilities.push('shapeshift');
-                    showToast('🎉 3/5 GENERATOARE! Ai deblocat SHAPESHIFT [R]!');
-                } else if (gameAct === 'HOME' && done === 5) {
+                    showToast(`🎉 ${done}/${totalGens} GENERATOARE! Ai deblocat SHAPESHIFT [R]!`);
+                } else if (gameAct === 'HOME' && done === totalGens) {
+                    if (!player.unlockedAbilities.includes('summon')) {
+                        player.unlockedAbilities.push('summon');
+                    }
                     carUnlocked = true;
                     sound.playShowdownStart();
-                    showToast('🚗 TOATE CELE 5 GENERATOARE PORNITE! Fugi la BMW E46 (Poarta Est) și apasă [E]!');
-                } else if (gameAct === 'FOREST' && done === 3) {
+                    showToast(`🚗 TOATE CELE ${totalGens} GENERATOARE PORNITE! Ai deblocat MICUL TITI (Summon [R])! Fugi la BMW E46!`);
+                } else if (gameAct === 'FOREST' && done === totalGens) {
                     triggerVictory();
                 } else {
-                    showToast(`⚡ ${nearGen.name} PORNIT! (${done}/${generators.length} generatoare)`);
+                    showToast(`⚡ ${nearGen.name} PORNIT! (${done}/${totalGens} generatoare)`);
                 }
             }
         } else {
@@ -3075,8 +3099,8 @@ function updatePromptsAndGenerators(dt) {
     actionPrompt.classList.add('hidden');
     progWrap.classList.add('hidden');
 
-    // Interacțiune cu BMW E46 după ce toate cele 5 generatoare sunt făcute acasă
-    if (gameAct === 'HOME' && carUnlocked && Math.hypot(player.x - bmwCar.x, player.y - bmwCar.y) < 130) {
+    // Interacțiune cu BMW E46 după ce toate generatoarele sunt făcute acasă
+    if (gameAct === 'HOME' && carUnlocked && Math.hypot(player.x - bmwCar.x, player.y - bmwCar.y) < 160) {
         actionPrompt.innerHTML = `🚗 Apasă <span class="keycap mx-1">E</span> să te urci în <span class="text-cyan-300 font-bold">BMW E46</span> și să fugi în pădure!`;
         actionPrompt.classList.remove('hidden');
         if (keys['KeyE']) {
@@ -3211,7 +3235,7 @@ function updateMrX(dt) {
     }
 
     const desiredAngle = Math.atan2(targetY - mrX.y, targetX - mrX.x);
-    const steeredAngle = mrXInsideShed ? desiredAngle : getSteeredAngleForMrX(desiredAngle, 58);
+    const steeredAngle = getSteeredAngleForMrX(desiredAngle, 58);
     mrX.angle = steeredAngle;
     const vx = Math.cos(steeredAngle) * speed;
     const vy = Math.sin(steeredAngle) * speed;
@@ -3430,6 +3454,39 @@ function render() {
         ctx.restore();
     });
 
+    // Desenare Camere CCTV vizibile pe hartă (con + corp + LED)
+    if (gameAct === 'HOME' && securityCameras.length) {
+        securityCameras.forEach(cam => {
+            const isAlert = cam.alertTimer > 0;
+            ctx.save();
+            const cGrad = ctx.createRadialGradient(cam.x, cam.y, 10, cam.x, cam.y, cam.range);
+            if (isAlert) {
+                cGrad.addColorStop(0, 'rgba(239, 68, 68, 0.45)');
+                cGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+            } else {
+                cGrad.addColorStop(0, 'rgba(34, 211, 238, 0.24)');
+                cGrad.addColorStop(1, 'rgba(34, 211, 238, 0)');
+            }
+            ctx.fillStyle = cGrad;
+            ctx.beginPath();
+            ctx.moveTo(cam.x, cam.y);
+            ctx.arc(cam.x, cam.y, cam.range, cam.angle - cam.halfAngle, cam.angle + cam.halfAngle);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.translate(cam.x, cam.y - 24);
+            ctx.rotate(cam.angle);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(-6, -5, 16, 10);
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(-4, -3, 11, 6);
+            const ledBlink = Math.floor(gameTime * (isAlert ? 12 : 2)) % 2 === 0;
+            ctx.fillStyle = isAlert ? (ledBlink ? '#ff0000' : '#fca5a5') : (ledBlink ? '#22d3ee' : '#0e7490');
+            ctx.fillRect(2, -2, 3, 3);
+            ctx.restore();
+        });
+    }
+
     const mrXDist = Math.hypot(player.x - mrX.x, player.y - mrX.y);
     const mrXVisible = showdownActive || player.summonTimer > 0 || debugState.showMrX || gameAct === 'FOREST' || mrXDist < 360 || tutorialPhase !== 'DONE';
 
@@ -3579,6 +3636,13 @@ function renderMinimap() {
         miniCtx.fillStyle = g.completed ? '#10b981' : (g.alertTimer > 0 ? '#ef4444' : '#facc15');
         miniCtx.fillRect(g.x * sx - 3.5, g.y * sy - 3.5, 7, 7);
     });
+    // Camere CCTV pe radar (Actul 1)
+    if (gameAct === 'HOME' && securityCameras && securityCameras.length) {
+        securityCameras.forEach(cam => {
+            miniCtx.fillStyle = cam.alertTimer > 0 ? '#ef4444' : '#a855f7';
+            miniCtx.beginPath(); miniCtx.arc(cam.x * sx, cam.y * sy, 2.5, 0, Math.PI * 2); miniCtx.fill();
+        });
+    }
     if (player.summonTimer > 0 || showdownActive || debugState.showMrX) {
         miniCtx.fillStyle = debugState.showMrX ? '#22d3ee' : '#ef4444';
         miniCtx.beginPath(); miniCtx.arc(mrX.x * sx, mrX.y * sy, 4, 0, Math.PI * 2); miniCtx.fill();
@@ -3604,80 +3668,65 @@ function updateHUD() {
     const done = getCompletedGensCount();
     const total = generators.length || 5;
     document.getElementById('genStageText').textContent = `GENERATOARE ${done} / ${total}`;
-    document.getElementById('voltageReadout').textContent = `${done * 48}V`;
+    document.getElementById('voltageReadout').textContent = `${Math.round((done / total) * 240)}V`;
     document.getElementById('genStatusBadge').textContent = `${done}/${total} ACTIVE`;
     for (let i = 0; i < 5; i++) {
         const dot = document.getElementById(`genDot${i}`);
         if (i >= total) { dot.classList.add('hidden'); continue; }
         dot.classList.remove('hidden');
-        const isDone = generators[i] && generators[i].completed;
-        dot.className = `gen-cell h-3.5 rounded-[2px] ${isDone ? 'bg-gradient-to-r from-emerald-400 to-cyan-300 border border-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.95)]' : 'bg-slate-900 border border-slate-700'}`;
+        const filled = done >= Math.ceil(((i + 1) / 5) * total);
+        dot.className = `gen-cell h-3.5 rounded-[2px] ${filled ? 'bg-gradient-to-r from-emerald-400 to-cyan-300 border border-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.95)]' : 'bg-slate-900 border border-slate-700'}`;
     }
+
+    // Actualizare Pill-uri Abilități & Cooldown bar
+    const ab = getActiveAbility();
+    const hasShape = player.unlockedAbilities.includes('shapeshift');
+    const hasSummon = player.unlockedAbilities.includes('summon');
+    const pShadow = document.getElementById('abPillShadow');
+    const pShape = document.getElementById('abPillShapeshift');
+    const pSummon = document.getElementById('abPillSummon');
+
+    if (pShadow) {
+        pShadow.className = `px-2.5 py-1 text-[10px] tech-font font-bold uppercase tracking-wider border transition-all flex items-center gap-1 ${ab === 'shadow' ? 'border-indigo-400 bg-indigo-500/35 text-indigo-100' : 'border-slate-700 bg-slate-900/75 text-slate-400'}`;
+    }
+    if (pShape) {
+        if (gameAct === 'FOREST') {
+            pShape.classList.add('hidden');
+        } else {
+            pShape.classList.remove('hidden');
+            pShape.textContent = hasShape ? 'Shift' : '3/5';
+            pShape.className = `px-2.5 py-1 text-[10px] tech-font font-bold uppercase tracking-wider border transition-all flex items-center gap-1 ${ab === 'shapeshift' ? 'border-fuchsia-400 bg-fuchsia-500/35 text-fuchsia-100' : (hasShape ? 'border-slate-500 bg-slate-800 text-slate-200' : 'border-slate-800 bg-slate-950/75 text-slate-600')}`;
+        }
+    }
+    if (pSummon) {
+        pSummon.textContent = hasSummon ? 'Summon' : `${total}/${total}`;
+        pSummon.className = `px-2.5 py-1 text-[10px] tech-font font-bold uppercase tracking-wider border transition-all flex items-center gap-1 ${ab === 'summon' ? 'border-amber-400 bg-amber-500/35 text-amber-100' : (hasSummon ? 'border-slate-500 bg-slate-800 text-slate-200' : 'border-slate-800 bg-slate-950/75 text-slate-600')}`;
+    }
+
+    const abLabel = document.getElementById('abilityLabel');
+    const abStatus = document.getElementById('abilityStatus');
+    const abBar = document.getElementById('abilityBar');
+    if (abLabel && abStatus && abBar) {
+        if (ab === 'shadow') {
+            abLabel.textContent = 'UMBRĂ • STEALTH';
+            if (player.isHiding) { abBar.style.width = '100%'; abStatus.textContent = 'ASCUNS'; }
+            else if (player.shadowCooldown > 0) { abBar.style.width = `${Math.max(0, ((player.maxShadowCooldown - player.shadowCooldown) / player.maxShadowCooldown) * 100)}%`; abStatus.textContent = `${player.shadowCooldown.toFixed(1)}s`; }
+            else { abBar.style.width = '100%'; abStatus.textContent = 'GATA'; }
+        } else if (ab === 'shapeshift') {
+            abLabel.textContent = 'SHAPESHIFT';
+            if (player.isShapeshifted) { abBar.style.width = `${Math.max(0, (player.shapeshiftTimer / player.maxShapeshiftDuration) * 100)}%`; abStatus.textContent = `${player.shapeshiftTimer.toFixed(1)}s`; }
+            else if (player.shapeshiftCooldown > 0) { abBar.style.width = `${Math.max(0, ((player.maxShapeshiftCooldown - player.shapeshiftCooldown) / player.maxShapeshiftCooldown) * 100)}%`; abStatus.textContent = `${player.shapeshiftCooldown.toFixed(1)}s`; }
+            else { abBar.style.width = '100%'; abStatus.textContent = 'GATA'; }
+        } else if (ab === 'summon') {
+            abLabel.textContent = 'SUMMON • MICUL TITI';
+            if (player.summonTimer > 0) { abBar.style.width = `${Math.max(0, (player.summonTimer / player.maxSummonDuration) * 100)}%`; abStatus.textContent = `ACTIV ${player.summonTimer.toFixed(1)}s`; }
+            else if (player.summonCooldown > 0) { abBar.style.width = `${Math.max(0, ((player.maxSummonCooldown - player.summonCooldown) / player.maxSummonCooldown) * 100)}%`; abStatus.textContent = `${player.summonCooldown.toFixed(1)}s`; }
+            else { abBar.style.width = '100%'; abStatus.textContent = 'GATA'; }
+        }
+    }
+    document.getElementById('abilityHint').textContent = `[R] Schimbă (${player.unlockedAbilities.length}/${gameAct === 'FOREST' ? 2 : 3} deblocate)`;
 
     // Actualizare bară HP în Pădure
-    const hpBox = document.getElementById('hpBarContainer');
-    if (gameAct === 'FOREST') {
-        hpBox.classList.remove('hidden');
-        const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
-        document.getElementById('hpBarFill').style.width = `${hpPct}%`;
-        document.getElementById('hpText').textContent = `${Math.round(player.hp)} / ${player.maxHp}`;
-    } else {
-        hpBox.classList.add('hidden');
-    }
-
-    document.getElementById('timerText').textContent = formatTime(gameTime);
-    const showdownBox = document.getElementById('showdownTimerBox');
-    if (showdownActive) {
-        showdownBox.classList.remove('hidden');
-        document.getElementById('showdownTimerText').textContent = formatTime(Math.ceil(showdownTimer));
-    } else showdownBox.classList.add('hidden');
-
-    const detVal = Math.round(mrX.detection);
-    document.getElementById('detectionBar').style.width = `${detVal}%`;
-    document.getElementById('detectionPercent').textContent = `${detVal}%`;
-    document.getElementById('detectionDot').className = `w-2.5 h-2.5 rounded-full inline-block ${mrX.isChasing ? 'bg-red-500 animate-ping' : 'bg-slate-400'}`;
-
-    const stamPct = Math.round(player.stamina);
-    document.getElementById('staminaText').textContent = `${stamPct}%`;
-    for (let i = 0; i < 3; i++) {
-        const cellPct = Math.max(0, Math.min(100, ((player.stamina - i * (100 / 3)) / (100 / 3)) * 100));
-        document.getElementById(`dashFill${i}`).style.width = `${cellPct}%`;
-        document.getElementById(`dashCell${i}`).className = `dash-cell h-3.5 ${cellPct >= 99 ? 'dash-cell-ready' : ''}`;
-    }
-
-    const alertBanner = document.getElementById('topAlertBanner');
-    const alertTitle = document.getElementById('topAlertTitle');
-    const alertSub = document.getElementById('topAlertSub');
-    if (tutorialPhase === 'MAKE_NOISE') {
-        alertTitle.textContent = 'TUTORIAL • MAGAZIE';
-        alertSub.textContent = 'Apasă [Q] ca să faci zgomot și să-l atragi pe Mr. X!';
-        alertBanner.classList.remove('opacity-0', 'scale-95');
-    } else if (tutorialPhase === 'MRX_ENTERING') {
-        alertTitle.textContent = 'MR. X INTRĂ!';
-        alertSub.textContent = 'Ascunde-te în Umbră [SPACE], apoi fugi afară pe ușă!';
-        alertBanner.classList.remove('opacity-0', 'scale-95');
-    } else if (tutorialPhase === 'ESCAPE_COUNTDOWN') {
-        alertTitle.textContent = `MR. X BLOCAT • ${Math.ceil(shedLockTimer)}s`;
-        alertSub.textContent = 'Fugi și repară cele 5 generatoare!';
-        alertBanner.classList.remove('opacity-0', 'scale-95');
-    } else alertBanner.classList.add('opacity-0', 'scale-95');
-
-    if (debugState.open) updateDebugUI();
-}
-
-function triggerGameOver() {
-    if (debugState.godMode || gameState === 'GAMEOVER') return;
-    gameState = 'GAMEOVER'; clearAllKeys(); cancelSkillCheck(); sound.playGameOver();
-    document.getElementById('hud').classList.add('hidden');
-    document.getElementById('visorFrame').classList.add('hidden');
-    document.getElementById('endTitle').textContent = 'MR. X TE-A PRINS!';
-    document.getElementById('endTitle').className = 'pixel-font text-xl sm:text-3xl leading-snug mb-3 text-red-500';
-    document.getElementById('endBadge').textContent = 'GATA CU CURENTUL';
-    document.getElementById('endBadge').className = 'inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-widest mb-3 bg-red-950 border border-red-500 text-red-400';
-    document.getElementById('endSubtitle').textContent = 'Ai fost prins! Fii atent la rotița de Skill Check data viitoare.';
-    document.getElementById('endGens').textContent = `${getCompletedGensCount()}/5`;
-    document.getElementById('endTime').textContent = formatTime(gameTime);
-    document.getElementById('endScreen').classList.remove('hidden');
 }
 
 function triggerVictory() {
@@ -3703,33 +3752,36 @@ window.addEventListener('resize', handleResize);
 handleResize();
 
 function startGame() {
-    sound.init(); handleResize(); initGameWorld(); gameState = 'PLAYING';
-    broadcastMPStartGame();
-    document.getElementById('startScreen').classList.add('hidden');
-    document.getElementById('endScreen').classList.add('hidden');
-    document.getElementById('hud').classList.remove('hidden');
-    document.getElementById('visorFrame').classList.remove('hidden');
-    canvas.focus();
+    try { sound.init(); } catch (e) {}
+    try { handleResize(); } catch (e) {}
+    try { initGameWorld(); } catch (e) { console.error('initGameWorld error:', e); }
+    gameState = 'PLAYING';
+    document.getElementById('startScreen')?.classList.add('hidden');
+    document.getElementById('endScreen')?.classList.add('hidden');
+    document.getElementById('hud')?.classList.remove('hidden');
+    document.getElementById('visorFrame')?.classList.remove('hidden');
+    try { broadcastMPStartGame(); } catch (e) {}
+    try { canvas.focus(); } catch (e) {}
 }
 
-document.getElementById('startBtn').addEventListener('click', startGame);
-document.getElementById('restartBtn').addEventListener('click', startGame);
-document.getElementById('unstuckBtn').addEventListener('click', () => { if (gameState === 'PLAYING') performUnstuck(); });
-document.getElementById('muteBtn').addEventListener('click', () => { sound.init(); sound.toggleMute(); });
+document.getElementById('startBtn')?.addEventListener('click', startGame);
+document.getElementById('restartBtn')?.addEventListener('click', startGame);
+document.getElementById('unstuckBtn')?.addEventListener('click', () => { if (gameState === 'PLAYING') performUnstuck(); });
+document.getElementById('muteBtn')?.addEventListener('click', () => { try { sound.init(); sound.toggleMute(); } catch (e) {} });
 
-document.getElementById('debugCloseBtn').addEventListener('click', () => {
+document.getElementById('debugCloseBtn')?.addEventListener('click', () => {
     debugState.open = false;
     document.getElementById('debugMenu').classList.add('hidden');
 });
-document.getElementById('debugCompleteGenBtn').addEventListener('click', () => {
+document.getElementById('debugCompleteGenBtn')?.addEventListener('click', () => {
     if (gameState === 'PLAYING') debugCompleteRandomGen();
 });
-document.getElementById('debugShowMrXBtn').addEventListener('click', () => {
+document.getElementById('debugShowMrXBtn')?.addEventListener('click', () => {
     debugState.showMrX = !debugState.showMrX;
     updateDebugUI();
     showToast(`🛠️ DEBUG: Locație Mr. X ${debugState.showMrX ? 'ACTIVATĂ' : 'DEZACTIVATĂ'}`);
 });
-document.getElementById('debugGodModeBtn').addEventListener('click', () => {
+document.getElementById('debugGodModeBtn')?.addEventListener('click', () => {
     debugState.godMode = !debugState.godMode;
     updateDebugUI();
     showToast(`🛠️ DEBUG: God Mode ${debugState.godMode ? 'ACTIVAT' : 'DEZACTIVAT'}`);
@@ -3742,8 +3794,10 @@ function gameLoop(ts) {
     if (gameState === 'PLAYING') {
         if (gameAct === 'CUTSCENE') updateAndRenderCutscene(dt);
         else { update(dt); render(); }
+    } else if (gameState === 'MENU') {
+        render();
+        renderStartSpritePreviews();
     }
-    else if (gameState === 'MENU') { render(); renderStartSpritePreviews(); }
     requestAnimationFrame(gameLoop);
 }
 
@@ -3938,9 +3992,11 @@ function joinRoomByCode(rawCode) {
 }
 
 function broadcastMPStartGame() {
-    if (!mp.isHost) return;
+    if (!mp.isHost || !mp.clients) return;
     mp.clients.forEach(c => {
-        if (c.conn.open) c.conn.send({ type: 'start_game' });
+        try {
+            if (c && c.conn && c.conn.open) c.conn.send({ type: 'start_game' });
+        } catch (e) {}
     });
 }
 
@@ -4049,8 +4105,14 @@ document.getElementById('mpCopyCodeBtn')?.addEventListener('click', () => {
     showToast(`📋 Codul ${mp.roomCode} a fost copiat!`);
 });
 
-initSpriteLoaders();
-initGameWorld();
+window.addEventListener('error', (ev) => {
+    console.error('Joc error:', ev.message, ev.lineno);
+    showToast(`Eroare JS (linia ${ev.lineno}): ${ev.message}`);
+});
+
+try { initSpriteLoaders(); } catch (e) { console.error(e); }
+try { initGameWorld(); } catch (e) { console.error(e); }
+try { renderStartSpritePreviews(); } catch (e) { console.error(e); }
 requestAnimationFrame(gameLoop);
 </script>
 </body>
