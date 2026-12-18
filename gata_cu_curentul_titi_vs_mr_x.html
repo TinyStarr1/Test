@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GATA CU CURENTUL! - Titi vs Mr. X</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800;900&family=Press+Start+2P&family=Rajdhani:wght@600;700&family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
     <style>
         * {
@@ -602,6 +603,50 @@
                                 📂 Încarcă Mr. X
                                 <input id="mrxSpriteInput" type="file" accept="image/*" class="hidden">
                             </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panou Multiplayer P2P (Host / Join cu Cod) -->
+            <div class="bg-slate-900/85 border border-emerald-500/45 rounded-xl p-4 mb-6 text-left">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="cyber-font font-bold text-emerald-300 text-[11px] uppercase tracking-wider flex items-center gap-2">
+                        <span>🌐 Multiplayer Co-op (PeerJS • GitHub Pages Ready)</span>
+                    </div>
+                    <span id="mpStatusBadge" class="mono-tech text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-600 text-slate-300">
+                        Solo (Offline)
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <!-- Coloana HOST -->
+                    <div class="bg-slate-950/90 border border-slate-700 rounded-lg p-3 flex flex-col gap-2">
+                        <div class="text-xs font-bold text-amber-300">1. Creează Cameră (Host)</div>
+                        <button id="mpHostBtn" type="button" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs py-2 rounded-lg transition cursor-pointer">
+                            🏠 Găzduiește Cameră
+                        </button>
+                        <div id="mpHostCodeBox" class="hidden flex items-center justify-between gap-2 bg-slate-900 border border-amber-400/50 rounded-lg px-3 py-1.5">
+                            <span class="text-[11px] text-slate-400">Cod:</span>
+                            <span id="mpRoomCodeText" class="mono-tech text-sm font-black text-amber-300 tracking-widest">------</span>
+                            <button id="mpCopyCodeBtn" type="button" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-cyan-300 px-2 py-1 rounded cursor-pointer font-bold">
+                                Copiază
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Coloana JOIN -->
+                    <div class="bg-slate-950/90 border border-slate-700 rounded-lg p-3 flex flex-col gap-2">
+                        <div class="text-xs font-bold text-cyan-300">2. Intră într-o Cameră (Join)</div>
+                        <div class="flex gap-2">
+                            <input id="mpJoinInput" type="text" maxlength="6" placeholder="COD (ex: A7K9M2)"
+                                class="flex-1 bg-slate-900 border border-slate-600 focus:border-cyan-400 rounded-lg px-2.5 py-2 text-xs mono-tech text-white uppercase tracking-widest outline-none">
+                            <button id="mpJoinBtn" type="button" class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs px-4 py-2 rounded-lg transition cursor-pointer">
+                                Intră
+                            </button>
+                        </div>
+                        <div id="mpPeersList" class="text-[11px] text-slate-400 truncate">
+                            Jucători conectați: 1 (doar tu)
                         </div>
                     </div>
                 </div>
@@ -2895,6 +2940,7 @@ function update(dt) {
         updateMrsY(dt);
         updateEnemyAttacks(dt);
     }
+    updateMultiplayer(dt);
 
     // Update ac Skill Check
     if (skillCheck.active) {
@@ -3388,6 +3434,7 @@ function render() {
     const mrXVisible = showdownActive || player.summonTimer > 0 || debugState.showMrX || gameAct === 'FOREST' || mrXDist < 360 || tutorialPhase !== 'DONE';
 
     drawTitiSprite(ctx, player.x, player.y, player.dir, player.animFrame, player.isHiding || player.inBush, player.isShapeshifted ? player.copiedPropType : null);
+    drawRemotePlayers(ctx);
     if (mrXVisible) drawMrXSprite(ctx, mrX.x, mrX.y, mrX.dir, mrX.animFrame, mrX.isChasing, mrX.threatLevel);
 
     if (gameAct === 'FOREST') {
@@ -3540,6 +3587,11 @@ function renderMinimap() {
         miniCtx.fillStyle = '#c084fc';
         miniCtx.beginPath(); miniCtx.arc(mrsY.x * sx, mrsY.y * sy, 4, 0, Math.PI * 2); miniCtx.fill();
     }
+    // Ceilalți jucători (co-op) pe radar
+    getRemotePlayersList().forEach(rp => {
+        miniCtx.fillStyle = '#22d3ee';
+        miniCtx.beginPath(); miniCtx.arc(rp.x * sx, rp.y * sy, 3.5, 0, Math.PI * 2); miniCtx.fill();
+    });
     miniCtx.fillStyle = '#34d399';
     miniCtx.beginPath(); miniCtx.arc(player.x * sx, player.y * sy, 3.5, 0, Math.PI * 2); miniCtx.fill();
 }
@@ -3652,6 +3704,7 @@ handleResize();
 
 function startGame() {
     sound.init(); handleResize(); initGameWorld(); gameState = 'PLAYING';
+    broadcastMPStartGame();
     document.getElementById('startScreen').classList.add('hidden');
     document.getElementById('endScreen').classList.add('hidden');
     document.getElementById('hud').classList.remove('hidden');
@@ -3693,6 +3746,308 @@ function gameLoop(ts) {
     else if (gameState === 'MENU') { render(); renderStartSpritePreviews(); }
     requestAnimationFrame(gameLoop);
 }
+
+// --- 12. SISTEM MULTIPLAYER P2P (PEERJS - HOST / JOIN CU COD) ---
+const MP_PREFIX = 'gata-curent-titi-';
+const mp = {
+    peer: null,
+    isHost: false,
+    isClient: false,
+    roomCode: '',
+    hostConn: null,
+    clients: new Map(),
+    remotePlayers: {},
+    sendTimer: 0
+};
+
+function generateRoomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    return code;
+}
+
+function updateMPUI(statusText, colorClass = 'text-slate-300') {
+    const badge = document.getElementById('mpStatusBadge');
+    const peersList = document.getElementById('mpPeersList');
+    if (badge) {
+        badge.textContent = statusText;
+        badge.className = `mono-tech text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-600 ${colorClass}`;
+    }
+    const totalPlayers = 1 + (mp.isHost ? mp.clients.size : Math.max(0, Object.keys(mp.remotePlayers).length - 1));
+    if (peersList) {
+        peersList.textContent = `Jucători conectați: ${totalPlayers}`;
+    }
+}
+
+function setupHostRoom() {
+    if (typeof Peer === 'undefined') {
+        showToast('Eroare: librăria PeerJS nu s-a încărcat!');
+        return;
+    }
+    if (mp.peer) mp.peer.destroy();
+
+    mp.roomCode = generateRoomCode();
+    mp.isHost = true;
+    mp.isClient = false;
+    mp.clients.clear();
+    mp.remotePlayers = {};
+
+    updateMPUI('Se creează camera...', 'text-amber-300');
+    try {
+        mp.peer = new Peer(MP_PREFIX + mp.roomCode);
+    } catch (err) {
+        mp.isHost = false;
+        updateMPUI('Blocat în Canvas (Rulează pe GitHub)', 'text-amber-300');
+        showToast('⚠️ Multiplayer-ul PeerJS este blocat în previzualizarea Canvas. Îl poți testa pe GitHub Pages!');
+        return;
+    }
+
+    mp.peer.on('open', () => {
+        document.getElementById('mpHostCodeBox').classList.remove('hidden');
+        document.getElementById('mpRoomCodeText').textContent = mp.roomCode;
+        updateMPUI(`HOST • Cod: ${mp.roomCode}`, 'text-emerald-400');
+        showToast(`🏠 Cameră creată! Trimite codul ${mp.roomCode} prietenilor.`);
+    });
+
+    mp.peer.on('connection', (conn) => {
+        const idx = mp.clients.size + 2;
+        conn.on('open', () => {
+            mp.clients.set(conn.peer, {
+                conn,
+                label: `TITI #${idx}`,
+                x: player.x,
+                y: player.y,
+                dir: 'front',
+                animFrame: 0,
+                isHiding: false,
+                shapeshiftType: null
+            });
+            updateMPUI(`HOST • ${mp.clients.size + 1} jucători`, 'text-emerald-400');
+            showToast(`🟢 TITI #${idx} s-a conectat la camera ta!`);
+            conn.send({ type: 'welcome', label: `TITI #${idx}`, gameState });
+        });
+
+        conn.on('data', (data) => {
+            if (!data) return;
+            if (data.type === 'player_state') {
+                const c = mp.clients.get(conn.peer);
+                if (c) {
+                    c.x = data.x;
+                    c.y = data.y;
+                    c.dir = data.dir;
+                    c.animFrame = data.animFrame;
+                    c.isHiding = data.isHiding;
+                    c.shapeshiftType = data.shapeshiftType;
+                }
+            }
+        });
+
+        conn.on('close', () => {
+            mp.clients.delete(conn.peer);
+            updateMPUI(`HOST • ${mp.clients.size + 1} jucători`, 'text-emerald-400');
+        });
+    });
+
+    mp.peer.on('error', (err) => {
+        updateMPUI('Eroare Host', 'text-red-400');
+        showToast('Eroare PeerJS: ' + (err.type || err.message));
+    });
+}
+
+function joinRoomByCode(rawCode) {
+    const code = (rawCode || '').trim().toUpperCase();
+    if (code.length < 4) {
+        showToast('Introdu un cod valid de cameră!');
+        return;
+    }
+    if (typeof Peer === 'undefined') {
+        showToast('Eroare: librăria PeerJS nu s-a încărcat!');
+        return;
+    }
+    if (mp.peer) mp.peer.destroy();
+
+    mp.roomCode = code;
+    mp.isHost = false;
+    mp.isClient = true;
+    mp.remotePlayers = {};
+
+    updateMPUI('Se conectează...', 'text-cyan-300');
+    try {
+        mp.peer = new Peer();
+    } catch (err) {
+        mp.isClient = false;
+        updateMPUI('Blocat în Canvas (Rulează pe GitHub)', 'text-amber-300');
+        showToast('⚠️ Multiplayer-ul PeerJS este blocat în previzualizarea Canvas. Îl poți testa pe GitHub Pages!');
+        return;
+    }
+
+    mp.peer.on('open', () => {
+        const conn = mp.peer.connect(MP_PREFIX + code, { reliable: true });
+        mp.hostConn = conn;
+
+        conn.on('open', () => {
+            updateMPUI(`CONECTAT • ${code}`, 'text-emerald-400');
+            showToast(`✅ Te-ai conectat la camera ${code}!`);
+        });
+
+        conn.on('data', (data) => {
+            if (!data) return;
+            if ((data.type === 'welcome' && data.gameState === 'PLAYING' && gameState === 'MENU') ||
+                (data.type === 'start_game' && gameState === 'MENU')) {
+                startGame();
+            }
+            if (data.type === 'world_sync') {
+                mp.remotePlayers = data.players || {};
+                if (data.mrX && typeof mrX !== 'undefined') {
+                    mrX.x = data.mrX.x;
+                    mrX.y = data.mrX.y;
+                    mrX.dir = data.mrX.dir;
+                    mrX.animFrame = data.mrX.animFrame;
+                    mrX.isChasing = data.mrX.isChasing;
+                    mrX.angle = data.mrX.angle;
+                }
+                if (data.mrsY && gameAct === 'FOREST' && mrsY) {
+                    mrsY.x = data.mrsY.x;
+                    mrsY.y = data.mrsY.y;
+                    mrsY.dir = data.mrsY.dir;
+                    mrsY.animFrame = data.mrsY.animFrame;
+                    mrsY.isChasing = data.mrsY.isChasing;
+                }
+                if (Array.isArray(data.gens) && generators.length === data.gens.length) {
+                    data.gens.forEach((dg, i) => {
+                        generators[i].progress = dg.p;
+                        generators[i].completed = dg.c;
+                    });
+                }
+                updateMPUI(`CONECTAT • ${code}`, 'text-emerald-400');
+            }
+        });
+
+        conn.on('close', () => {
+            updateMPUI('Deconectat de la Host', 'text-red-400');
+            mp.isClient = false;
+            mp.hostConn = null;
+        });
+    });
+
+    mp.peer.on('error', () => {
+        updateMPUI('Cod invalid / Host offline', 'text-red-400');
+        showToast('Nu s-a găsit camera cu codul ' + code);
+    });
+}
+
+function broadcastMPStartGame() {
+    if (!mp.isHost) return;
+    mp.clients.forEach(c => {
+        if (c.conn.open) c.conn.send({ type: 'start_game' });
+    });
+}
+
+function getRemotePlayersList() {
+    if (mp.isHost) return Array.from(mp.clients.values());
+    if (mp.isClient) {
+        const myId = mp.peer ? mp.peer.id : '';
+        return Object.entries(mp.remotePlayers)
+            .filter(([id]) => id !== myId)
+            .map(([, p]) => p);
+    }
+    return [];
+}
+
+function updateMultiplayer(dt) {
+    if (!mp.isHost && !mp.isClient) return;
+    mp.sendTimer += dt;
+    if (mp.sendTimer < 0.05) return;
+    mp.sendTimer = 0;
+
+    if (mp.isHost) {
+        const playersPayload = {
+            host: {
+                label: 'HOST (TITI)',
+                x: player.x,
+                y: player.y,
+                dir: player.dir,
+                animFrame: player.animFrame,
+                isHiding: player.isHiding || player.inBush,
+                shapeshiftType: player.isShapeshifted ? player.copiedPropType : null
+            }
+        };
+        mp.clients.forEach((c, id) => {
+            playersPayload[id] = {
+                label: c.label,
+                x: c.x,
+                y: c.y,
+                dir: c.dir,
+                animFrame: c.animFrame,
+                isHiding: c.isHiding,
+                shapeshiftType: c.shapeshiftType
+            };
+        });
+
+        const payload = {
+            type: 'world_sync',
+            players: playersPayload,
+            mrX: {
+                x: mrX.x,
+                y: mrX.y,
+                dir: mrX.dir,
+                animFrame: mrX.animFrame,
+                isChasing: mrX.isChasing,
+                angle: mrX.angle
+            },
+            mrsY: (gameAct === 'FOREST' && mrsY) ? {
+                x: mrsY.x,
+                y: mrsY.y,
+                dir: mrsY.dir,
+                animFrame: mrsY.animFrame,
+                isChasing: mrsY.isChasing
+            } : null,
+            gens: generators.map(g => ({ p: g.progress, c: g.completed }))
+        };
+
+        mp.clients.forEach(c => {
+            if (c.conn.open) c.conn.send(payload);
+        });
+    } else if (mp.isClient && mp.hostConn && mp.hostConn.open) {
+        mp.hostConn.send({
+            type: 'player_state',
+            x: player.x,
+            y: player.y,
+            dir: player.dir,
+            animFrame: player.animFrame,
+            isHiding: player.isHiding || player.inBush,
+            shapeshiftType: player.isShapeshifted ? player.copiedPropType : null
+        });
+    }
+}
+
+function drawRemotePlayers(c) {
+    getRemotePlayersList().forEach(rp => {
+        drawTitiSprite(c, rp.x, rp.y, rp.dir || 'front', rp.animFrame || 0, rp.isHiding, rp.shapeshiftType);
+        c.save();
+        c.fillStyle = '#22d3ee';
+        c.font = 'bold 10px "Orbitron", sans-serif';
+        c.textAlign = 'center';
+        c.fillText(rp.label || 'TITI', rp.x, rp.y - 54);
+        c.restore();
+    });
+}
+
+document.getElementById('mpHostBtn')?.addEventListener('click', setupHostRoom);
+document.getElementById('mpJoinBtn')?.addEventListener('click', () => {
+    joinRoomByCode(document.getElementById('mpJoinInput').value);
+});
+document.getElementById('mpCopyCodeBtn')?.addEventListener('click', () => {
+    if (!mp.roomCode) return;
+    const tmp = document.createElement('textarea');
+    tmp.value = mp.roomCode;
+    document.body.appendChild(tmp);
+    tmp.select();
+    document.execCommand('copy');
+    document.body.removeChild(tmp);
+    showToast(`📋 Codul ${mp.roomCode} a fost copiat!`);
+});
 
 initSpriteLoaders();
 initGameWorld();
